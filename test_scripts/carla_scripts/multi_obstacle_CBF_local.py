@@ -49,29 +49,29 @@ sys.path.append(os.path.dirname(os.path.abspath('')) +
                 "../../")
 
 try:
-    from cbf.cbf import KBM_VC_CBF2D, DBM_CBF_2DS
+    from cbf.cbf import KBM_VC_CBF2D, DBM_CBF_2DS, SADBM_CBF_2DS
     from cbf.controllers import LateralStanley, PID1
-    from cbf.obstacles import Ellipse2D, CollisionCone2D, BoundingBox
+    from cbf.obstacles import Ellipse2D, CollisionCone2D, BoundingBox, PolyLane
     from cbf.geometry import Rotation as Rot
 except:
     raise
 
-
 # from __ import bbox
-IMG_WIDTH = 1280
-IMG_HEIGHT = 720
-DEGREE_TO_RADIANS = math.pi/180
-CASE = 1
+IMG_WIDTH = 1920
+IMG_HEIGHT = 1080
+DEGREE_TO_RADIANS = math.pi / 180
+CASE = 9
 
 # Suppressing the cvxopt solver output
 solvers.options['show_progress'] = False
+
 
 class CodeOptions(enum.Enum):
     """
     Enumerations used throughout this code to modify and show
     different behaviors.
     """
-    
+
     # Information Print Options
     PRINT_PHYSICS_PROPERTIES = False
     PRINT_EGO_TIRE_FRICTION = False
@@ -81,15 +81,16 @@ class CodeOptions(enum.Enum):
     PRINT_CONTROLLER_OUTPUT = True
     PRINT_OBSTACLE_LIST = True
     PRINT_EGO_FRONT_AXLE_COORDS = False
-    
+
     # Simulation Behavior Options
     INSTANTLY_START_EGO_ENGINE = True
-    
+
     # CBF Options
     VELOCITY_CBF = 0
     ACCELERATION_CBF = 1
     COLLISION_CONE_CBF = 2
     pass
+
 
 class CarlaSyncMode(object):
     """
@@ -190,8 +191,8 @@ def main():
     try:
         m = world.get_map()
         start_pose = random.choice(m.get_spawn_points())
-        start_pose.location.x = 102.6
-        start_pose.location.y = -50
+        start_pose.location.x = 101.6
+        start_pose.location.y = -20
         start_pose.location.z = 0.1
         start_pose.rotation.yaw = 90
 
@@ -200,7 +201,7 @@ def main():
         vehicle = world.spawn_actor(
             random.choice(blueprint_library.filter('vehicle.citroen.c3')),
             start_pose)
-        vehicle.set_velocity(carla.Vector3D(0,10,0))
+        vehicle.set_target_velocity(carla.Vector3D(0, 10, 0))
         ego = vehicle
         actor_list.append(vehicle)
         # vehicle.set_simulate_physics(False)
@@ -214,10 +215,11 @@ def main():
         bl_wheel = vehicle_physics.wheels[2]
         bl_to_fl = fl_wheel.position - bl_wheel.position
 
-        front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x)/2, (fl_wheel.position.y + fr_wheel.position.y)/2)/100
+        front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x) / 2,
+                                           (fl_wheel.position.y + fr_wheel.position.y) / 2) / 100
 
         lf = np.hypot(front_axle_center.x - start_pose.location.x, front_axle_center.y - start_pose.location.y)
-        lr = abs(bl_wheel.position.x/100 - start_pose.location.x)
+        lr = abs(bl_wheel.position.x / 100 - start_pose.location.x)
 
         ego_steer_curve = vehicle_physics.steering_curve
         steer_curve_v = [p.x for p in ego_steer_curve]
@@ -225,17 +227,18 @@ def main():
 
         # Each wheel has a different steer angle, therefore
         # we will take an avg of the max of FL and FR wheels.
-        max_steer_angle = (fl_wheel.max_steer_angle + fr_wheel.max_steer_angle)/2
+        max_steer_angle = (fl_wheel.max_steer_angle + fr_wheel.max_steer_angle) / 2
         convert_rad_to_steer = 180.0 / max_steer_angle / np.pi
 
         if CodeOptions.PRINT_PHYSICS_PROPERTIES:
-            print("L: ", np.sqrt(bl_to_fl.x**2 + bl_to_fl.y**2 + bl_to_fl.z**2)/100)
+            print("L: ", np.sqrt(bl_to_fl.x ** 2 + bl_to_fl.y ** 2 + bl_to_fl.z ** 2) / 100)
             print(f"lf: {lf}")
             print(f"steer_curve_x: {steer_curve_v}")
             print(f"steer_curve_y: {steer_curve_steer}")
             print(f"avg_max_steer_angle: {max_steer_angle}")
             print(f"Vehicle COM position: x:{vehicle_com.x}, y:{vehicle_com.y}, z:{vehicle_com.z}")
-            print(f"ego bbox extents: x:{ego.bounding_box.extent.x}, y:{ego.bounding_box.extent.y}, z: {ego.bounding_box.extent.z}")
+            print(
+                f"ego bbox extents: x:{ego.bounding_box.extent.x}, y:{ego.bounding_box.extent.y}, z: {ego.bounding_box.extent.z}")
         #####################################
 
         ### FOR INSTANT START OF VEHICLE ###
@@ -265,9 +268,38 @@ def main():
             attach_to=vehicle)
         actor_list.append(camera_rgb)
 
+        """Specifying the lane boundaries"""
+        lane_obstacles = {}
+        lane_obstacles_coeff = {}
+        lane1 = []
+        resolution = 100
+        for t in np.linspace(-95.0, 0, resolution):
+            lane1.append((t,17.4))
+
+        lane1 = np.array(lane1)
+        lane_obstacle_1 = PolyLane.fit_polynomial_curve(x_pts=lane1[:, 0],
+                                                        y_pts=lane1[:, 1],
+                                                        n=1)
+        polylane1 = [lane1[:,0], lane_obstacle_1.evaluate_polynomial(lane1[:,0])]
+
+        lane_obstacles['lane1'] = lane_obstacle_1
+        lane_obstacles_coeff['lane1'] = lane_obstacle_1.coeffs
+
+        lane2 = []
+        resolution = 100
+        for t in np.linspace(-95.0, 0, resolution):
+            lane2.append((t,13.4))
+        lane2 = np.array(lane2)
+        lane_obstacle_2 = PolyLane.fit_polynomial_curve(x_pts=lane2[:, 0],
+                                                        y_pts=lane2[:, 1],
+                                                        n=1)
+        lane_obstacles['lane2'] = lane_obstacle_2
+        lane_obstacles_coeff['lane2'] = lane_obstacle_2.coeffs
+
+        lanes = [lane1, lane2]
 
         """Specifying the scenario"""
-        map_range = 40
+        map_range = 30
         if CASE == 1:
             start_pose.location.x = 102.6
             start_pose.location.y = 30
@@ -288,7 +320,7 @@ def main():
             end_yaw = np.radians(180)  # [rad]
             offset = 3.0
             resolution = 100
-            velocity = 50
+            velocity = 20
 
             # bezier = Bezier(start_x, start_y, start_yaw, end_x, end_y, end_yaw, offset, resolution=100)
             # curve = bezier.get_trajectory(velocity=velocity)
@@ -304,7 +336,7 @@ def main():
             trajectory = straight1
 
         elif CASE == 2:
-            start_pose.location.x = 99.6
+            start_pose.location.x = 101.6
             start_pose.location.y = 50
             start_pose.rotation.yaw = 90
             obstacle1 = world.spawn_actor(
@@ -422,7 +454,7 @@ def main():
         elif CASE == 6:
             map_range = 30
             start_pose.location.x = 101.1
-            start_pose.location.y = 10
+            start_pose.location.y = 30
             start_pose.rotation.yaw = 90
             obstacle1 = world.spawn_actor(
                 random.choice(blueprint_library.filter('vehicle.audi.etron')),
@@ -431,7 +463,7 @@ def main():
             actor_list.append(obstacle1)
 
             start_pose.location.x = 103.1
-            start_pose.location.y = 20
+            start_pose.location.y = 40
             start_pose.rotation.yaw = 90
             obstacle2 = world.spawn_actor(
                 random.choice(blueprint_library.filter('vehicle.audi.etron')),
@@ -450,7 +482,7 @@ def main():
             trajectory = straight1
 
         elif CASE == 7:
-            map_range = 50
+            map_range = 30
             start_pose.location.x = 101.1
             start_pose.location.y = 60
             start_pose.rotation.yaw = 90
@@ -509,7 +541,7 @@ def main():
         elif CASE == 8:
             map_range = 30
             start_pose.location.x = 100
-            start_pose.location.y = 10
+            start_pose.location.y = 20
             start_pose.rotation.yaw = 0
             obstacle2 = world.spawn_actor(
                 random.choice(blueprint_library.filter('walker.*')),
@@ -517,7 +549,7 @@ def main():
             actor_list.append(obstacle2)
 
             start_pose.location.x = 80
-            start_pose.location.y = 12
+            start_pose.location.y = 30
             start_pose.rotation.yaw = 0
             obstacle1 = world.spawn_actor(
                 random.choice(blueprint_library.filter('vehicle.audi.etron')),
@@ -568,12 +600,12 @@ def main():
         elif CASE == 10:
             map_range = 30
             start_pose.location.x = 92
-            start_pose.location.y = 10
+            start_pose.location.y = 25
             start_pose.rotation.yaw = -90
             obstacle1 = world.spawn_actor(
                 random.choice(blueprint_library.filter('walker.*')),
                 start_pose)
-            control = carla.WalkerControl(direction = carla.Vector3D(1.1, 0, 0), speed=2, jump=False)
+            control = carla.WalkerControl(direction=carla.Vector3D(1.1, 0, 0), speed=2.2, jump=False)
             obstacle1.apply_control(control)
             # obstacle1.set_target_velocity(carla.Vector3D(-0.5, 0, 0))
             actor_list.append(obstacle1)
@@ -589,7 +621,7 @@ def main():
             trajectory = straight1
 
         """Creating Obstacle Map object"""
-        obstacle_map = ObstacleMap(ego, world, trajectory, range=map_range)
+        obstacle_map = ObstacleMap(ego=ego, world=world, trajectory=trajectory, lanes=None, range=map_range)
 
         # obstacle_initial_ellipse2d = Ellipse2D(obstacle.bounding_box.extent.x,
         #                                obstacle.bounding_box.extent.y,
@@ -609,7 +641,6 @@ def main():
         #                    velocity = actor_velocity.length())
         ##
 
-
         # The CBF Controller Object
         CBF_MODE = CodeOptions.COLLISION_CONE_CBF
 
@@ -620,10 +651,10 @@ def main():
             cbf_controller.set_model_params(L=L)
 
         if CBF_MODE == CodeOptions.ACCELERATION_CBF:
-            lateral_stanley = LateralStanley(lr=lr, lf=lf, k=1.2, ks = 10)
+            lateral_stanley = LateralStanley(lr=lr, lf=lf, k=1.2, ks=10)
             lateral_stanley.set_trajectory(trajectory)
 
-            acc_pid = PID1(kp = 1.0, kd = 0.01, ki = 0.01)
+            acc_pid = PID1(kp=1.0, kd=0.01, ki=0.01)
             # acc_pid = PID1(kp = 1.0)
 
             cbf_controller = DBM_CBF_2DS()
@@ -631,10 +662,10 @@ def main():
             # cbf_controller.obstacle_list2d.update({0: obstacle_initial_ellipse2d})
 
         if CBF_MODE == CodeOptions.COLLISION_CONE_CBF:
-            lateral_stanley = LateralStanley(lr=lr, lf=lf, k=1.2, ks = 10)
+            lateral_stanley = LateralStanley(lr=lr, lf=lf, k=1.2, ks=10)
             lateral_stanley.set_trajectory(trajectory)
 
-            acc_pid = PID1(kp = 1.0, kd = 0.01, ki = 0.01)
+            acc_pid = PID1(kp=1.0, kd=0.01, ki=0.01)
             # acc_pid = PID1(kp = 1.0)
 
             cbf_controller = DBM_CBF_2DS()
@@ -679,10 +710,11 @@ def main():
 
                 if CBF_MODE == CodeOptions.VELOCITY_CBF:
                     # Using obstacles_list to update CBF constraints
-                    cbf_controller.obstacle_list2d.update_by_bounding_box(bbox_dict=obstacles_list, buffer=8 + L/2)
+                    cbf_controller.obstacle_list2d.update_by_bounding_box(bbox_dict=obstacles_list, buffer=8 + L / 2)
                     # Updating ego state (global coords) in CBF
-                    p = euclid.Vector2(ego.get_transform().location.x, ego.get_transform().location.y)
-                    cbf_controller.update_state(p=p, theta=ego.get_transform().rotation.yaw)
+                    s = matrix([ego.get_transform().location.x, ego.get_transform().location.y,
+                                ego.get_transform().rotation.yaw, ego.get_velocity().length()])
+                    cbf_controller.update_state(s=s)
 
                     # Setting local velocity
                     v_ref = 10.0  # m/s
@@ -728,18 +760,20 @@ def main():
                     # Lateral Stanley
 
                     ego_v = obstacle_map.ego_v
-                    ego_v = np.sqrt(ego_v.x**2 + ego_v.y**2 + ego_v.z**2)
+                    ego_v = np.sqrt(ego_v.x ** 2 + ego_v.y ** 2 + ego_v.z ** 2)
 
                     cbf_controller.update_state(p=p, v=ego_v, theta=obstacle_map.ego_yaw * np.pi / 180)
                     u_ref = np.array([0.0, 0.0])
 
-                    front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x)/2, (fl_wheel.position.y + fr_wheel.position.y)/2)/100
+                    front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x) / 2,
+                                                       (fl_wheel.position.y + fr_wheel.position.y) / 2) / 100
 
-                    bbox_front_center = euclid.Vector2(obstacle_map.ego_x + obstacle_map.ego_width*np.cos(obstacle_map.ego_yaw)/2,\
-                        obstacle_map.ego_y + obstacle_map.ego_height*np.sin(obstacle_map.ego_yaw)/2)
+                    bbox_front_center = euclid.Vector2(
+                        obstacle_map.ego_x + obstacle_map.ego_width * np.cos(obstacle_map.ego_yaw) / 2, \
+                        obstacle_map.ego_y + obstacle_map.ego_height * np.sin(obstacle_map.ego_yaw) / 2)
                     ### LATERAL STANLEY ###
-                    lateral_stanley.update_state(obstacle_map.ego_x, obstacle_map.ego_y,\
-                        obstacle_map.ego_yaw * np.pi / 180, ego_v)
+                    lateral_stanley.update_state(obstacle_map.ego_x, obstacle_map.ego_y, \
+                                                 obstacle_map.ego_yaw * np.pi / 180, ego_v)
 
                     # delta, target_idx = lateral_stanley.control(front_coords=front_axle_center)
                     # delta, target_idx = lateral_stanley.control(front_coords=bbox_front_center)
@@ -758,7 +792,6 @@ def main():
                     #     if abs(delta - delta_previous) > 0.1:
                     #         delta = delta_previous - 0.1
                     # delta_previous = delta
-
 
                     #######################
 
@@ -785,17 +818,17 @@ def main():
 
                     if u_a_cbf > 0:
                         throttle = np.tanh(u_a_cbf)
-                        throttle = max(0.0, min(1.0, throttle)) # saturation
+                        throttle = max(0.0, min(1.0, throttle))  # saturation
                         if throttle - throttle_previous > 0.1:
-                            throttle = throttle_previous + 0.1 # constraining throttle increase rate
+                            throttle = throttle_previous + 0.1  # constraining throttle increase rate
                     else:
                         throttle = 0
                         brake = -np.tanh(u_a_cbf)
-                        brake = max(0.0, min(1.0, brake)) # saturation
+                        brake = max(0.0, min(1.0, brake))  # saturation
                         if brake - brake_previous > 0.1:
-                            brake = brake_previous + 0.1 # constraining throttle increase rate
+                            brake = brake_previous + 0.1  # constraining throttle increase rate
 
-                    throttle_previous =  throttle
+                    throttle_previous = throttle
                     brake_previous = brake
 
                     if delta_cbf > 0:
@@ -820,18 +853,22 @@ def main():
                     # Lateral Stanley
 
                     ego_v = obstacle_map.ego_v
-                    ego_v = np.sqrt(ego_v.x**2 + ego_v.y**2 + ego_v.z**2)
+                    ego_v = np.sqrt(ego_v.x ** 2 + ego_v.y ** 2 + ego_v.z ** 2)
 
-                    cbf_controller.update_state(p=p, v=ego_v, theta=obstacle_map.ego_yaw * np.pi / 180)
+                    s = matrix([ego.get_transform().location.x, ego.get_transform().location.y,
+                                ego.get_transform().rotation.yaw * DEGREE_TO_RADIANS, ego.get_velocity().length()])
+                    cbf_controller.update_state(s=s)
                     u_ref = np.array([0.0, 0.0])
 
-                    front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x)/2, (fl_wheel.position.y + fr_wheel.position.y)/2)/100
+                    front_axle_center = euclid.Vector2((fl_wheel.position.x + fr_wheel.position.x) / 2,
+                                                       (fl_wheel.position.y + fr_wheel.position.y) / 2) / 100
 
-                    bbox_front_center = euclid.Vector2(obstacle_map.ego_x + obstacle_map.ego_width*np.cos(obstacle_map.ego_yaw)/2,\
-                        obstacle_map.ego_y + obstacle_map.ego_height*np.sin(obstacle_map.ego_yaw)/2)
+                    bbox_front_center = euclid.Vector2(
+                        obstacle_map.ego_x + obstacle_map.ego_width * np.cos(obstacle_map.ego_yaw) / 2, \
+                        obstacle_map.ego_y + obstacle_map.ego_height * np.sin(obstacle_map.ego_yaw) / 2)
                     ### LATERAL STANLEY ###
-                    lateral_stanley.update_state(obstacle_map.ego_x, obstacle_map.ego_y,\
-                        obstacle_map.ego_yaw * np.pi / 180, ego_v)
+                    lateral_stanley.update_state(obstacle_map.ego_x, obstacle_map.ego_y, \
+                                                 obstacle_map.ego_yaw * np.pi / 180, ego_v)
 
                     # delta, target_idx = lateral_stanley.control(front_coords=front_axle_center)
                     # delta, target_idx = lateral_stanley.control(front_coords=bbox_front_center)
@@ -851,7 +888,6 @@ def main():
                     #         delta = delta_previous - 0.1
                     # delta_previous = delta
 
-
                     #######################
 
                     ### ACC PID ###
@@ -870,7 +906,13 @@ def main():
                     ego_location = ego.get_transform().location
                     ego_rotation = ego.get_transform().rotation
                     ego_velocity = ego.get_velocity()
-                    s = np.array([ego_location.x, ego_location.y, ego_rotation.yaw * DEGREE_TO_RADIANS, ego_velocity.length()])
+                    s = np.array(
+                        [ego_location.x, ego_location.y, ego_rotation.yaw * DEGREE_TO_RADIANS, ego_velocity.length()])
+
+                    # lane1 = PolyLane(lane_obstacles_coeff['lane1'], s = s)
+                    # lane2 = PolyLane(lane_obstacles_coeff['lane2'], s = s)
+                    # cbf_controller.obstacle_list2d['lane1'] = lane1
+                    # cbf_controller.obstacle_list2d['lane2'] = lane2
 
                     for actor_id in obstacles_list:
                         obstacle_location = obstacles_list[actor_id].get_transform().location
@@ -879,12 +921,14 @@ def main():
                         s_obs = np.array(
                             [obstacle_location.x, obstacle_location.y, obstacle_rotation.yaw * DEGREE_TO_RADIANS,
                              obstacle_velocity.length()])
-                        a_cone = np.hypot(obstacles_list[actor_id].bounding_box.extent.x, obstacles_list[actor_id].bounding_box.extent.y)
+                        a_cone = np.hypot(obstacles_list[actor_id].bounding_box.extent.x,
+                                          obstacles_list[actor_id].bounding_box.extent.y)
                         obstacle_ccone2d = CollisionCone2D(a_cone, s, s_obs)
                         cbf_controller.obstacle_list2d[actor_id] = obstacle_ccone2d
 
-                    remove = [k for k in cbf_controller.obstacle_list2d if k not in obstacles_list.keys()]
-                    for k in remove: del cbf_controller.obstacle_list2d[k]
+                    # remove = [k for k in cbf_controller.obstacle_list2d if k not in (obstacles_list.keys() and lane_obstacles.keys())]
+                    # for k in remove: del cbf_controller.obstacle_list2d[k]
+                    print("Number of obstacles detected = " + str(len(cbf_controller.obstacle_list2d)))
 
                     # Solving the CBF's QP
                     if len(cbf_controller.obstacle_list2d) < 1:
@@ -912,17 +956,17 @@ def main():
 
                     if u_a_cbf > 0:
                         throttle = np.tanh(u_a_cbf)
-                        throttle = max(0.0, min(1.0, throttle)) # saturation
+                        throttle = max(0.0, min(1.0, throttle))  # saturation
                         if throttle - throttle_previous > 0.1:
-                            throttle = throttle_previous + 0.1 # constraining throttle increase rate
+                            throttle = throttle_previous + 0.1  # constraining throttle increase rate
                     else:
                         throttle = 0
                         brake = -np.tanh(u_a_cbf)
-                        brake = max(0.0, min(1.0, brake)) # saturation
+                        brake = max(0.0, min(1.0, brake))  # saturation
                         if brake - brake_previous > 0.1:
-                            brake = brake_previous + 0.1 # constraining throttle increase rate
+                            brake = brake_previous + 0.1  # constraining throttle increase rate
 
-                    throttle_previous =  throttle
+                    throttle_previous = throttle
                     brake_previous = brake
 
                     if delta_cbf > 0:
@@ -948,8 +992,8 @@ def main():
                         print(f"STANLEY STEER: {delta} | CBF STEER: {delta_cbf}")
 
                     # if CodeOptions.PRINT_OBSTACLE_LIST:
-                        # print(f"Obstacle List: {cbf_controller.obstacle_list2d}")
-                        # print(f"Obstacle Eval: {cbf_controller.obstacle_list2d.f(p=p)}")
+                    # print(f"Obstacle List: {cbf_controller.obstacle_list2d}")
+                    # print(f"Obstacle Eval: {cbf_controller.obstacle_list2d.f(p=p)}")
 
                     if CodeOptions.PRINT_REF_CMD_STATE:
                         print(f"Current Reference Pt.: {current_ref}")
@@ -958,7 +1002,8 @@ def main():
                             yaw: {obstacle_map.ego_yaw}, v: {ego_v}")
 
                     if CodeOptions.PRINT_LINE:
-                        print("------------------------------------------------------------------------------------------------------------------------")
+                        print(
+                            "------------------------------------------------------------------------------------------------------------------------")
 
                 # Draw the display.
                 draw_image(display, image_rgb)
